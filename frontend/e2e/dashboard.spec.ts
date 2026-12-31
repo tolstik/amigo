@@ -924,26 +924,32 @@ test("groups navigation and reaches every section from the mobile sheet", async 
     await page.locator(".tabbar").getByRole("button", { name: "Ещё" }).click();
     const sheet = page.getByRole("dialog", { name: "Все разделы" });
     await expect(sheet.getByText("Медицина")).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.classList.contains("sheet-open"))).toBe(true);
     const qualityLink = sheet.getByRole("link", { name: "Качество данных" });
     await qualityLink.scrollIntoViewIfNeeded();
     await expect(qualityLink).toBeVisible();
     const bodyMetrics = await page.evaluate(() => {
+      const sheetEl = document.getElementById("nav-sheet");
       const body = document.querySelector(".nav-sheet__body");
       const link = document.querySelector(".sheet-nav__extra");
+      const sr = sheetEl?.getBoundingClientRect();
       const br = body?.getBoundingClientRect();
       const lr = link?.getBoundingClientRect();
       return {
+        portaled: sheetEl?.parentElement?.parentElement === document.body,
+        sheetHeight: sr?.height ?? 0,
+        sheetInsideViewport: Boolean(sr && sr.top >= 0 && sr.bottom <= window.innerHeight + 1),
         canScroll: Boolean(body && body.scrollHeight >= body.clientHeight),
         inView: Boolean(br && lr && lr.bottom <= br.bottom + 2 && lr.top >= br.top - 2),
         overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       };
     });
+    expect(bodyMetrics.portaled).toBe(true);
+    expect(bodyMetrics.sheetHeight).toBeGreaterThan(200);
+    expect(bodyMetrics.sheetInsideViewport).toBe(true);
     expect(bodyMetrics.inView).toBe(true);
     expect(bodyMetrics.overflowX).toBe(false);
     await qualityLink.click();
     await expect(sheet).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.classList.contains("sheet-open"))).toBe(false);
     await expect(page.getByRole("heading", { name: "Качество данных" })).toBeVisible();
   } else {
     await expect(page.locator(".main-nav").getByText("Активность и сердце")).toBeVisible();

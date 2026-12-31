@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 import math
@@ -65,15 +65,23 @@ class _CoverageIndex:
         for start, rank, row in ranked:
             if best is None or rank > best[0]:
                 best = (rank, row)
-            self.starts.append(start)
-            self.winners.append((best[0][0], best[1]))
+            # Equal starts are queried together. Only the last prefix maximum
+            # at this timestamp can ever win, even with many snapshot retries.
+            if self.starts and self.starts[-1] == start:
+                self.winners[-1] = (best[0][0], best[1])
+            else:
+                self.starts.append(start)
+                self.winners.append((best[0][0], best[1]))
 
-    def winner(self, start: datetime, end: datetime) -> MiFitnessCoverage | None:
-        # Overlap is start < coverage.end and end >= coverage.start. Among
-        # coverages starting before the inclusive record end, the prefix maximum
+    def winner(
+        self, start: datetime, end: datetime, *, inclusive_end: bool = True
+    ) -> MiFitnessCoverage | None:
+        # Publication includes coverage.start == end, ingest comparisons don't.
+        # Among coverages starting before the cutoff, the prefix maximum
         # has the latest end (then finalisation and ID). If it already ends at or
         # before the record start, no coverage in that prefix can overlap.
-        index = bisect_right(self.starts, _aware(end)) - 1
+        bisect = bisect_right if inclusive_end else bisect_left
+        index = bisect(self.starts, _aware(end)) - 1
         if index < 0:
             return None
         coverage_end, coverage = self.winners[index]
@@ -159,6 +167,11 @@ def _records(
     for coverage in coverages:
         by_type[coverage.record_type].append(coverage)
     indexes = {kind: _CoverageIndex(by_type[kind]) for kind in record_types}
+    winning_snapshot_ids = {
+        coverage.snapshot_id
+        for index in indexes.values()
+        for _, coverage in index.winners
+    }
 
     # A finalised cloud interval wins even when it is empty. This is the key
     # rollback-safe precedence rule: Health Connect rows are retained unchanged.
@@ -169,16 +182,25 @@ def _records(
     ]
 
     cloud: list[MiFitnessRecord] = []
-    for row in db.scalars(cloud_query):
-        if row.account_fingerprint != source_by_device[row.device_id].account_fingerprint:
-            continue
-        winner = indexes[row.record_type].winner(row.start_time, row.end_time)
-        if winner is None:
-            continue
-        # An older monthly/history snapshot may finish after a newer recent
-        # snapshot. Its delayed final page must not replace fresher coverage.
-        if winner.snapshot_id == row.snapshot_id:
-            cloud.append(row)
+    if winning_snapshot_ids:
+        snapshot_ids = list(winning_snapshot_ids)
+        # SQLite defaults to 999 bound parameters. Keep each query comfortably
+        # below that limit while retaining the same source and time predicates.
+        for offset in range(0, len(snapshot_ids), 500):
+            rows_query = cloud_query.where(
+                MiFitnessRecord.snapshot_id.in_(snapshot_ids[offset : offset + 500])
+            )
+            for row in db.scalars(rows_query):
+                if row.account_fingerprint != source_by_device[row.device_id].account_fingerprint:
+                    continue
+                winner = indexes[row.record_type].winner(row.start_time, row.end_time)
+                if winner is None:
+                    continue
+                # An older monthly/history snapshot may finish after a newer
+                # recent snapshot. Its delayed final page must not replace
+                # fresher coverage.
+                if winner.snapshot_id == row.snapshot_id:
+                    cloud.append(row)
     combined: list[HealthConnectRecord | MiFitnessRecord] = [*health_connect, *cloud]
     combined.sort(key=lambda row: (_aware(row.start_time), row.id))
     return combined

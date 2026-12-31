@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Period, SwimmingSession } from "../api/types";
 import { swimmingChartOption, swimmingIntensityChartOption } from "../charts/options";
@@ -55,8 +55,9 @@ function SessionDetails({ item }: { item: SwimmingSession }) {
 
 function SwimmingPeriod({ period }: { period: Period }) {
   const [offset, setOffset] = useState(0);
+  useEffect(() => { setOffset(0); }, [period]);
   const load = useCallback((signal: AbortSignal) => api.swimming(period, offset, signal), [period, offset]);
-  const result = useApi(load);
+  const result = useApi(load, { keepPreviousData: true });
   if (result.loading && !result.data) return <LoadingState />;
   if (result.error) return <ErrorState message={result.error.message} onRetry={result.reload} />;
   if (!result.data) return null;
@@ -96,6 +97,6 @@ export function SwimmingPage() {
   return <>
     <PageHeader eyebrow="Xiaomi Cloud" title="Бассейн" description="Тренировки по плаванию в бассейне: дистанция, время и подробности с часов." />
     <div className="toolbar"><PeriodSwitcher value={period} onChange={setPeriod} /></div>
-    <SwimmingPeriod key={period} period={period} />
+    <SwimmingPeriod period={period} />
   </>;
 }

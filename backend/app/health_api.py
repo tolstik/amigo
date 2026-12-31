@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import json
 import logging
+import threading
+from time import monotonic
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .ai_snapshot import enqueue_current_analysis
 from .config import Settings, get_settings
 from .data_quality import DataQualityRange, data_quality
-from .db import get_db
+from .db import SessionLocal, get_db
 from .health_analytics import activity_series, recovery_series
 from .swimming import swimming_series
 from .health_ingest import (
@@ -24,9 +28,7 @@ from .health_schemas import (
     DeviceRegistrationRequest,
     DeviceRegistrationResponse,
     DeviceStatusResponse,
-    HealthBatchInput,
     MiFitnessBatchAcceptedResponse,
-    MiFitnessBatchInput,
     MiFitnessStatusResponse,
 )
 
@@ -36,6 +38,31 @@ HealthRangeParam = Annotated[Literal["30d", "90d", "1y", "all"], Query()]
 DataQualityRangeParam = Annotated[DataQualityRange, Query()]
 public_router = APIRouter(prefix="/api/v1", tags=["health-analytics"])
 ingest_router = APIRouter(prefix="/amigo-ingest/v1", tags=["health-connect-ingest"])
+_ai_enqueue_lock = threading.Lock()
+_ai_enqueue_running = False
+_ai_enqueue_last_at: float | None = None
+
+
+def _schedule_ai_enqueue_after_ingest(settings: Settings, trigger: Literal["activity", "measurement"]) -> None:
+    global _ai_enqueue_running, _ai_enqueue_last_at
+    if settings.ai_enabled is False:
+        return
+    with _ai_enqueue_lock:
+        now = monotonic()
+        if _ai_enqueue_running:
+            return
+        if _ai_enqueue_last_at is not None and now - _ai_enqueue_last_at < 30:
+            return
+        _ai_enqueue_running = True
+        _ai_enqueue_last_at = now
+    try:
+        with SessionLocal() as bg_db:
+            enqueue_current_analysis(bg_db, settings, trigger=trigger)
+    except Exception as exc:
+        logger.warning("AI enqueue after ingest failed: %s", type(exc).__name__)
+    finally:
+        with _ai_enqueue_lock:
+            _ai_enqueue_running = False
 
 
 def _raise_http(exc: HealthIngestError) -> None:
@@ -115,42 +142,29 @@ def get_registration_status(
 )
 async def post_health_connect_batch(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> BatchAcceptedResponse:
-    headers = request.headers
-    required = {
-        "device_id": headers.get("x-amigo-device-id"),
-        "timestamp": headers.get("x-amigo-timestamp"),
-        "nonce": headers.get("x-amigo-nonce"),
-        "batch_id": headers.get("x-amigo-batch-id"),
-        "signature": headers.get("x-amigo-signature"),
-    }
-    if any(value is None for value in required.values()):
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "missing_signature_header"},
-        )
+    required = _signed_headers(request)
     raw_body = await request.body()
     try:
-        response = ingest_signed_batch(db, raw_body=raw_body, **required)  # type: ignore[arg-type]
+        response = await run_in_threadpool(
+            ingest_signed_batch, db, raw_body=raw_body, **required
+        )
     except HealthIngestError as exc:
         # This endpoint accepts sensitive health records. Keep rejection telemetry
         # deliberately limited to the stable, non-identifying error code: never
         # log bodies, headers, device IDs, batch IDs, or validation errors.
         logger.warning("Health ingest rejected detail.code=%s", exc.code)
         _raise_http(exc)
-    if not response.idempotent:
-        try:
-            envelope = HealthBatchInput.model_validate_json(raw_body)
-            enqueue_current_analysis(
-                db,
-                settings,
-                trigger="measurement" if envelope.record_type in {"sleep", "exercise"} else "activity",
-            )
-        except Exception as exc:
-            db.rollback()
-            logger.warning("AI enqueue after health batch failed: %s", type(exc).__name__)
+    if settings.ai_enabled and not response.idempotent:
+        record_type = json.loads(raw_body)["record_type"]
+        background_tasks.add_task(
+            _schedule_ai_enqueue_after_ingest,
+            settings,
+            "measurement" if record_type in {"sleep", "exercise"} else "activity",
+        )
     return response
 
 
@@ -175,33 +189,26 @@ def _signed_headers(request: Request) -> dict[str, str]:
 )
 async def post_mi_fitness_batch(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MiFitnessBatchAcceptedResponse:
     required = _signed_headers(request)
     raw_body = await request.body()
     try:
-        response = ingest_signed_mi_fitness_batch(
-            db, raw_body=raw_body, **required
+        response = await run_in_threadpool(
+            ingest_signed_mi_fitness_batch, db, raw_body=raw_body, **required
         )
     except HealthIngestError as exc:
         logger.warning("Mi Fitness ingest rejected detail.code=%s", exc.code)
         _raise_http(exc)
-    if response.coverage_published and response.changed_count > 0 and not response.idempotent:
-        try:
-            envelope = MiFitnessBatchInput.model_validate_json(raw_body)
-            enqueue_current_analysis(
-                db,
-                settings,
-                trigger=(
-                    "measurement"
-                    if envelope.record_type in {"sleep", "exercise"}
-                    else "activity"
-                ),
-            )
-        except Exception as exc:
-            db.rollback()
-            logger.warning("AI enqueue after Mi Fitness batch failed: %s", type(exc).__name__)
+    if settings.ai_enabled and not response.idempotent and response.coverage_published and response.changed_count > 0:
+        record_type = json.loads(raw_body)["record_type"]
+        background_tasks.add_task(
+            _schedule_ai_enqueue_after_ingest,
+            settings,
+            "measurement" if record_type in {"sleep", "exercise"} else "activity",
+        )
     return response
 
 
@@ -218,7 +225,8 @@ async def post_mi_fitness_status(
     report_id = required.pop("batch_id")
     raw_body = await request.body()
     try:
-        return report_signed_status(
+        return await run_in_threadpool(
+            report_signed_status,
             db,
             report_id=report_id,
             raw_body=raw_body,

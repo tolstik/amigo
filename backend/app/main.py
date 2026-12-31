@@ -19,6 +19,10 @@ from .studies_api import router as studies_router
 from .update_api import router as update_router
 from .config import get_settings
 from .db import SessionLocal
+from .logging_utils import configure_logging
+
+
+configure_logging(get_settings().log_level)
 
 
 app = FastAPI(

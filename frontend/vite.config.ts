@@ -7,6 +7,22 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.indexOf("node_modules/echarts") !== -1 || id.indexOf("node_modules/zrender") !== -1 || id.indexOf("node_modules/echarts-for-react") !== -1) {
+            return "charts";
+          }
+          if (id.indexOf("node_modules/three") !== -1) {
+            return "three";
+          }
+          if (id.indexOf("node_modules/react-router") !== -1) {
+            return "router";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     proxy: {

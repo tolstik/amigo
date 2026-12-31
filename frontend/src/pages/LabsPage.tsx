@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
+import type { OverviewContext } from "../App";
 import { api } from "../api/client";
 import type { LabResult, LabStatus } from "../api/types";
 import { EmptyState, ErrorState, LoadingState } from "../components/AsyncState";
@@ -29,6 +30,8 @@ export function labReference(row: LabResult): string {
 }
 
 export function LabsPage() {
+  const overview = useOutletContext<OverviewContext>();
+  const labsReview = overview.data?.labsReview;
   const loader = useCallback((signal: AbortSignal) => api.labSummary(signal), []);
   const summary = useApi(loader);
   const rows = summary.data?.items ?? [];
@@ -49,6 +52,15 @@ export function LabsPage() {
   return (
     <>
       <PageHeader eyebrow="Лаборатория" title="Результаты анализов" description="Последние значения, референсы и история. Сейчас используются только диапазоны из бланка или введённые вами вручную." actions={<Link className="button button--primary" to="/labs/upload">Загрузить анализы</Link>} />
+      {labsReview && labsReview.unverifiedDocuments > 0 && (
+        <aside className="labs-review-banner panel" aria-label="Документы на проверке">
+          <div>
+            <strong>Ожидают сверки: {labsReview.unverifiedDocuments} из {labsReview.totalDocuments} документов</strong>
+            <p>Непроверенных результатов: {labsReview.unverifiedResults}. Откройте список документов, чтобы быстро сверить их с оригиналом.</p>
+          </div>
+          <Link className="button button--secondary" to="/labs/upload?filter=unverified">Открыть очередь сверки</Link>
+        </aside>
+      )}
       {summary.loading && <LoadingState />}
       {summary.error && <ErrorState onRetry={summary.reload} />}
       {!summary.loading && !summary.error && !rows.length && <EmptyState title="Анализов пока нет" text="Загрузите PDF, JPG, PNG или HEIC — распознавание и извлечение пройдут в изолированном локальном контуре." />}

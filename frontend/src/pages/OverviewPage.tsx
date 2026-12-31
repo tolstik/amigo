@@ -42,12 +42,32 @@ export function OverviewPage() {
   if (overview.error && !overview.data) return <ErrorState message={overview.error.message} onRetry={overview.reload} />;
   if (!overview.data) return null;
 
-  const { weight, plan, pressure, composition, maintenance, plateau } = overview.data;
+  const { weight, plan, pressure, composition, circumference, weekComparison, labsReview, maintenance, plateau } = overview.data;
   const inMaintenance = maintenance.phase === "maintenance";
   const progress = weight.progressPct;
   const trendPoints = preview.data?.points.filter((point) => !point.isOutlier) ?? [];
   const weightTrend = dailyTrend(trendPoints, (point) => point.measuredAt, (point) => point.weightKg, 30);
   const smoothedTrend = dailyTrend(trendPoints, (point) => point.measuredAt, (point) => point.smoothed7dKg, 30);
+  const hasWeekData = Boolean(
+    weekComparison && (
+      weekComparison.weightAvgKg !== null
+      || weekComparison.stepsAvg !== null
+      || weekComparison.sleepAvgMinutes !== null
+      || weekComparison.workouts > 0
+      || weekComparison.workoutsPrev > 0
+    ),
+  );
+  const formatSleep = (minutes: number | null) =>
+    minutes == null ? "—" : `${Math.floor(minutes / 60)} ч ${Math.round(minutes % 60)} мин`;
+  const formatSleepDelta = (minutes: number | null) => {
+    if (minutes == null) return null;
+    if (minutes === 0) return "без изменений";
+    const sign = minutes > 0 ? "+" : "−";
+    const abs = Math.abs(Math.round(minutes));
+    const h = Math.floor(abs / 60);
+    const m = abs % 60;
+    return h > 0 ? `${sign}${h} ч ${m} мин` : `${sign}${m} мин`;
+  };
   return (
     <>
       <PageHeader
@@ -55,9 +75,14 @@ export function OverviewPage() {
         title={`${greeting()}! Вот как идут дела`}
         description={`План начался ${formatDate(plan.startDate)}. Все изменения и прогнозы считаются только от этой даты.`}
         actions={
-          <a className="button button--secondary" href={csvUrl("weight", "program")} download>
-            <Icon name="download" /> Скачать CSV
-          </a>
+          <>
+            <Link className="button button--secondary" to="/journal">
+              <Icon name="plus" /> Заметка дня
+            </Link>
+            <a className="button button--secondary" href={csvUrl("weight", "program")} download>
+              <Icon name="download" /> Скачать CSV
+            </a>
+          </>
         }
       />
 
@@ -166,9 +191,84 @@ export function OverviewPage() {
             <span><small>Сон</small><strong>{recovery.data?.summary.sleepMinutes == null ? "—" : `${Math.floor(recovery.data.summary.sleepMinutes / 60)} ч ${Math.round(recovery.data.summary.sleepMinutes % 60)} мин`}</strong><em>{recovery.data?.summary.sleepDate ? formatDate(recovery.data.summary.sleepDate) : "Нет данных сна"}</em></span>
             <Icon name="arrow" />
           </Link>
+          <Link className="today-row" to="/circumference">
+            <span className="today-row__icon today-row__icon--amber"><Icon name="ruler" /></span>
+            <span>
+              <small>Обхваты · талия / бёдра</small>
+              <strong>
+                {circumference && (circumference.latestWaistCm !== null || circumference.latestHipCm !== null)
+                  ? `${circumference.latestWaistCm !== null ? formatNumber(circumference.latestWaistCm, 1) : "—"} / ${circumference.latestHipCm !== null ? formatNumber(circumference.latestHipCm, 1) : "—"} см`
+                  : "—"}
+              </strong>
+              <em>
+                {circumference?.measuredOn
+                  ? `${formatDate(circumference.measuredOn)}${circumference.waistChangeSinceFirstCm !== null ? ` · талия ${formatDelta(circumference.waistChangeSinceFirstCm, "см", 1)}` : ""}`
+                  : "Добавить замер"}
+              </em>
+            </span>
+            <Icon name="arrow" />
+          </Link>
           {pressure.latestPulse !== null && <p className="today-panel__note">Пульс в последней сессии: <strong>{formatNumber(pressure.latestPulse, 0)} уд/мин</strong></p>}
         </article>
       </section>
+
+      {labsReview && labsReview.unverifiedDocuments > 0 && (
+        <aside className="labs-review-banner panel" aria-label="Анализы ждут проверки">
+          <div>
+            <strong>{labsReview.unverifiedDocuments} документов анализов ждут проверки</strong>
+            <p>Непроверенных строк: {labsReview.unverifiedResults}. Откройте сверку с оригиналом, чтобы подтвердить показатели.</p>
+          </div>
+          <Link className="button button--secondary" to="/labs/upload?filter=unverified">Проверить анализы <Icon name="arrow" /></Link>
+        </aside>
+      )}
+
+      {hasWeekData && weekComparison && (
+        <section className="panel week-compare" aria-labelledby="week-compare-title">
+          <div className="panel__head">
+            <div>
+              <span className="eyebrow">Последние 7 дней vs прошлые 7 дней</span>
+              <h2 id="week-compare-title">Пульс недели</h2>
+            </div>
+            {weekComparison.currentFrom && weekComparison.currentTo && (
+              <small className="week-compare__range">{formatDate(weekComparison.currentFrom, false)} – {formatDate(weekComparison.currentTo, false)}</small>
+            )}
+          </div>
+          <div className="week-compare__grid">
+            <div className="week-compare__item">
+              <span>Средний вес</span>
+              <strong>{formatKg(weekComparison.weightAvgKg, 2)}</strong>
+              <small>
+                {weekComparison.weightDeltaKg !== null
+                  ? `${formatDelta(weekComparison.weightDeltaKg, "кг", 2)} к прошлой неделе`
+                  : weekComparison.weightDays > 0 ? `${weekComparison.weightDays} дн. с замерами` : "Нет замеров за 7 дней"}
+              </small>
+            </div>
+            <div className="week-compare__item">
+              <span>Шаги / день · Xiaomi</span>
+              <strong>{weekComparison.stepsAvg == null ? "—" : formatNumber(weekComparison.stepsAvg, 0)}</strong>
+              <small>
+                {weekComparison.stepsDelta !== null
+                  ? `${formatDelta(weekComparison.stepsDelta, "шаг.", 0)} к прошлой неделе`
+                  : weekComparison.stepsDays > 0 ? `Учтено ${weekComparison.stepsDays} дн.` : "Нет данных Xiaomi Cloud"}
+              </small>
+            </div>
+            <div className="week-compare__item">
+              <span>Сон / ночь</span>
+              <strong>{formatSleep(weekComparison.sleepAvgMinutes)}</strong>
+              <small>
+                {weekComparison.sleepDeltaMinutes !== null
+                  ? `${formatSleepDelta(weekComparison.sleepDeltaMinutes)} к прошлой неделе`
+                  : weekComparison.sleepDays > 0 ? `Учтено ${weekComparison.sleepDays} ночей` : "Нет данных сна"}
+              </small>
+            </div>
+            <div className="week-compare__item">
+              <span>Тренировки</span>
+              <strong>{formatNumber(weekComparison.workouts, 0)}</strong>
+              <small>Прошлая неделя: {formatNumber(weekComparison.workoutsPrev, 0)}</small>
+            </div>
+          </div>
+        </section>
+      )}
 
       {preview.data?.points.length ? (
         <ChartCard

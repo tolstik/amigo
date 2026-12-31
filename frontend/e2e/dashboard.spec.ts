@@ -920,12 +920,31 @@ test("shows milestones and the regularity calendar on progress", async ({ page }
 test("groups navigation and reaches every section from the mobile sheet", async ({ page, isMobile }) => {
   await page.goto("./");
   if (isMobile) {
+    await page.setViewportSize({ width: 360, height: 540 });
     await page.locator(".tabbar").getByRole("button", { name: "Ещё" }).click();
     const sheet = page.getByRole("dialog", { name: "Все разделы" });
     await expect(sheet.getByText("Медицина")).toBeVisible();
-    await expect(sheet.getByRole("link", { name: "Качество данных" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => document.documentElement.classList.contains("sheet-open"))).toBe(true);
+    const qualityLink = sheet.getByRole("link", { name: "Качество данных" });
+    await qualityLink.scrollIntoViewIfNeeded();
+    await expect(qualityLink).toBeVisible();
+    const bodyMetrics = await page.evaluate(() => {
+      const body = document.querySelector(".nav-sheet__body");
+      const link = document.querySelector(".sheet-nav__extra");
+      const br = body?.getBoundingClientRect();
+      const lr = link?.getBoundingClientRect();
+      return {
+        canScroll: Boolean(body && body.scrollHeight >= body.clientHeight),
+        inView: Boolean(br && lr && lr.bottom <= br.bottom + 2 && lr.top >= br.top - 2),
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    expect(bodyMetrics.inView).toBe(true);
+    expect(bodyMetrics.overflowX).toBe(false);
+    await qualityLink.click();
     await expect(sheet).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.classList.contains("sheet-open"))).toBe(false);
+    await expect(page.getByRole("heading", { name: "Качество данных" })).toBeVisible();
   } else {
     await expect(page.locator(".main-nav").getByText("Активность и сердце")).toBeVisible();
     await expect(page.locator(".main-nav").getByRole("link", { name: "Качество данных" })).toHaveCount(0);
@@ -933,4 +952,24 @@ test("groups navigation and reaches every section from the mobile sheet", async 
     await expect(page.getByRole("heading", { name: "Качество данных" })).toBeVisible();
   }
   await expect(page.getByRole("button", { name: "Выйти", exact: true })).toHaveCount(0);
+});
+
+test("supports lab/study evidence anchors, split-view and journal search", async ({ page, isMobile }) => {
+  await page.goto(`./labs/documents/${labDocument.id}#result-${labResult.id}`);
+  const row = page.locator(`#result-${labResult.id}`);
+  await expect(row).toBeVisible();
+  await expect(row).toHaveClass(/is-highlighted/);
+  if (!isMobile) {
+    await page.getByRole("button", { name: "Сверка рядом" }).click();
+    await expect(page.locator(".lab-split-view__viewer iframe")).toBeVisible();
+  }
+
+  await page.goto(`./studies/${studyDocument.id}#finding-0`);
+  await expect(page.locator("#finding-0")).toHaveClass(/is-highlighted/);
+
+  await page.goto("./journal");
+  await page.getByLabel("Поиск по заметкам").fill("Простуда");
+  await expect(page.getByText("Простуда")).toBeVisible();
+  await page.getByLabel("Поиск по заметкам").fill("несуществующий-запрос");
+  await expect(page.getByText("По фильтру ничего не найдено")).toBeVisible();
 });

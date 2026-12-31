@@ -14,6 +14,7 @@ import pytesseract
 import uvicorn
 
 from .labs import MAX_IMAGE_PIXELS, MAX_LAB_FILE_BYTES, MAX_LAB_PAGES, LabFileError, detect_media_type
+from .logging_utils import configure_logging
 
 
 logger = logging.getLogger("amigo.lab.parser")
@@ -176,7 +177,7 @@ async def parse(file: UploadFile = File(...)) -> dict[str, object]:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging("INFO")
     uvicorn.run(app, host="0.0.0.0", port=8085, access_log=False, server_header=False)
 
 

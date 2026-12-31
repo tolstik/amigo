@@ -6,15 +6,15 @@ import signal
 import threading
 import time
 
-from sqlalchemy import delete, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, delete, exists, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
-from .config import Settings, get_settings
+from .ai_models import AiAnalysisJob, AiAnalysisResult
 from .ai_snapshot import enqueue_current_analysis
+from .config import Settings, get_settings
 from .db import SessionLocal
-from .feature_models import (
-    DoctorReportSnapshot,
-)
+from .feature_models import DoctorReportSnapshot
+from .logging_utils import configure_logging
 from .models import JobRun, Outbox, utcnow
 from .telegram import TelegramNotifier
 from .withings import SyncResult, WithingsClient
@@ -89,6 +89,41 @@ def cleanup_doctor_reports(db: Session, now: datetime | None = None) -> int:
     return result.rowcount or 0
 
 
+def cleanup_operational_history(db: Session, now: datetime | None = None) -> dict[str, int]:
+    current = now or datetime.now(timezone.utc)
+    job_runs = db.execute(
+        delete(JobRun).where(JobRun.started_at < current - timedelta(days=60))
+    ).rowcount or 0
+    newer = aliased(AiAnalysisJob)
+    has_result = exists(
+        select(AiAnalysisResult.id).where(AiAnalysisResult.job_id == AiAnalysisJob.id)
+    )
+    has_newer_pair = exists(
+        select(newer.id).where(
+            newer.model == AiAnalysisJob.model,
+            newer.prompt_version == AiAnalysisJob.prompt_version,
+            or_(
+                newer.created_at > AiAnalysisJob.created_at,
+                and_(
+                    newer.created_at == AiAnalysisJob.created_at,
+                    newer.id > AiAnalysisJob.id,
+                ),
+            ),
+        )
+    )
+    analysis_jobs = db.execute(
+        delete(AiAnalysisJob).where(
+            AiAnalysisJob.created_at < current - timedelta(days=30),
+            AiAnalysisJob.status.in_(("superseded", "failed")),
+            ~has_result,
+            has_newer_pair,
+        )
+    ).rowcount or 0
+    if job_runs or analysis_jobs:
+        db.commit()
+    return {"job_runs": job_runs, "ai_analysis_jobs": analysis_jobs}
+
+
 class OutboxProcessor:
     def __init__(self, db: Session, settings: Settings):
         self.db = db
@@ -119,6 +154,7 @@ class OutboxProcessor:
         )
         if event is None:
             return False
+        event_id = event.id
         event.status = "processing"
         event.available_at = current + timedelta(minutes=10)
         self.db.commit()
@@ -144,16 +180,17 @@ class OutboxProcessor:
             self.db.commit()
         except Exception as exc:
             self.db.rollback()
-            event = self.db.get(Outbox, event.id)
-            event.attempts += 1
-            event.last_error = str(exc)[:2000]
-            if event.attempts >= 6:
-                event.status = "failed"
-            else:
-                event.status = "pending"
-                event.available_at = utcnow() + timedelta(minutes=min(60, 2**event.attempts))
-            self.db.commit()
-            logger.warning("outbox delivery %s failed: %s", event.id, type(exc).__name__)
+            event = self.db.get(Outbox, event_id)
+            if event is not None:
+                event.attempts += 1
+                event.last_error = str(exc)[:2000]
+                if event.attempts >= 6:
+                    event.status = "failed"
+                else:
+                    event.status = "pending"
+                    event.available_at = utcnow() + timedelta(minutes=min(60, 2**event.attempts))
+                self.db.commit()
+            logger.warning("outbox delivery %s failed: %s", event_id, type(exc).__name__)
         return True
 
     def drain(self, limit: int = 20) -> int:
@@ -180,18 +217,21 @@ class Worker:
         run = JobRun(job_name=job_name, run_key=run_key, status="running")
         db.add(run)
         db.commit()
+        run_id = run.id
         try:
             details = action()
             run.status = "success"
             run.details = details or {}
         except Exception as exc:
             db.rollback()
-            run = db.scalar(select(JobRun).where(JobRun.run_key == run_key))
-            run.status = "failed"
-            run.details = {"error_type": type(exc).__name__}
             logger.exception("job %s failed", job_name)
-        run.finished_at = utcnow()
-        db.commit()
+            run = db.get(JobRun, run_id)
+            if run is not None:
+                run.status = "failed"
+                run.details = {"error_type": type(exc).__name__}
+        if run is not None:
+            run.finished_at = utcnow()
+            db.commit()
 
     def run_once(self) -> None:
         now = datetime.now(timezone.utc)
@@ -232,6 +272,12 @@ class Worker:
                     return result.__dict__
 
                 self._recorded_job(db, "withings-reconcile", run_key, reconcile)
+            self._recorded_job(
+                db,
+                "operational-cleanup",
+                f"operational-cleanup:{local.date().isoformat()}",
+                lambda: cleanup_operational_history(db, now),
+            )
             digest_at = datetime.combine(local.date(), self.settings.daily_digest_time, self.settings.tz)
             prepare_at = digest_at - timedelta(minutes=15)
             if local >= prepare_at:
@@ -251,6 +297,7 @@ class Worker:
             schedule_daily_digest(db, self.settings, now)
             cleanup_doctor_reports(db, now)
             processor.drain()
+
     def run(self) -> None:
         while self.running:
             self.run_once()
@@ -261,10 +308,7 @@ class Worker:
 
 def main() -> None:
     settings = get_settings()
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging(settings.log_level)
     worker = Worker(settings)
     signal.signal(signal.SIGTERM, worker.stop)
     signal.signal(signal.SIGINT, worker.stop)

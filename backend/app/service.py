@@ -3,10 +3,11 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from statistics import fmean
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .analytics import (
@@ -28,6 +29,8 @@ from .analytics import (
     weekly_weight_pressure_correlation,
 )
 from .body_measurements_models import BodyCircumference
+from .health_analytics import _records, aggregate_activity_records, aggregate_recovery_records
+from .lab_models import LabDocument, LabResult
 from .journal import maintenance_state, plateau_status
 from .models import Measurement, MeasurementGroup, Plan, SyncState
 
@@ -337,12 +340,21 @@ def forecast_dict(value: Any) -> dict[str, Any]:
 
 
 def pressure_series(
-    db: Session, tz: ZoneInfo, range_name: RangeName, now: datetime | None = None
+    db: Session,
+    tz: ZoneInfo,
+    range_name: RangeName,
+    now: datetime | None = None,
+    *,
+    include_correlation: bool = True,
 ) -> dict[str, Any]:
     start = local_range_start(range_name, tz, now)
     sessions = pressure_sessions(pressure_readings(db, tz, start))
-    correlation_sessions = sessions if start is None else pressure_sessions(pressure_readings(db, tz))
-    all_weights = weight_daily(db, tz, PROGRAM_START)
+    correlation = None
+    if include_correlation:
+        all_sessions = sessions if start is None else pressure_sessions(pressure_readings(db, tz))
+        correlation = weekly_weight_pressure_correlation(
+            weight_daily(db, tz, PROGRAM_START), all_sessions, tz
+        )
     points = [
         {
             "measured_at": _iso(item.measured_at),
@@ -367,9 +379,7 @@ def pressure_series(
         "statistics": statistics_payload,
         "stats_7d": flat_pressure_stats(statistics_payload["last_7_days"]),
         "stats_30d": flat_pressure_stats(statistics_payload["last_30_days"]),
-        "weight_pressure_correlation": weekly_weight_pressure_correlation(
-            all_weights, correlation_sessions, tz
-        ),
+        "weight_pressure_correlation": correlation,
         "disclaimer": "Статистика носит описательный характер и не является медицинской рекомендацией.",
     }
 
@@ -429,6 +439,115 @@ def composition_series(
     }
 
 
+def _circumference_summary(db: Session, today: date) -> dict[str, Any]:
+    rows = db.execute(
+        select(BodyCircumference.measured_on, BodyCircumference.waist_cm, BodyCircumference.hip_cm)
+        .where(BodyCircumference.measured_on <= today)
+        .order_by(BodyCircumference.measured_on)
+    ).all()
+    waists = [row.waist_cm for row in rows if row.waist_cm is not None]
+    hips = [row.hip_cm for row in rows if row.hip_cm is not None]
+
+    def change(values: list[Decimal]) -> float | None:
+        return float(round(values[-1] - values[0], 1)) if len(values) >= 2 else None
+
+    return {
+        "latest_waist_cm": float(waists[-1]) if waists else None,
+        "latest_hip_cm": float(hips[-1]) if hips else None,
+        "measured_on": rows[-1].measured_on.isoformat() if rows else None,
+        "waist_change_since_first_cm": change(waists),
+        "hip_change_since_first_cm": change(hips),
+        "count": len(rows),
+    }
+
+
+def _week_comparison(
+    db: Session, tz: ZoneInfo, today: date, clean_daily: list[DailyPoint]
+) -> dict[str, Any]:
+    current_from = today - timedelta(days=6)
+    previous_from = today - timedelta(days=13)
+    # The shared selector excludes Health Connect steps even in mixed queries.
+    records = _records(
+        db, frozenset({"steps", "exercise", "sleep"}), tz, start=today - timedelta(days=15)
+    )
+    activity = aggregate_activity_records((r for r in records if r.record_type != "sleep"), tz)
+    recovery = aggregate_recovery_records((r for r in records if r.record_type == "sleep"), tz)
+    weights = {p.day: p.value for p in clean_daily if p.day >= previous_from}
+
+    def week(start: date) -> dict[str, Any]:
+        end = start + timedelta(days=6)
+        days = [start + timedelta(days=i) for i in range(7)]
+        values = [weights[d] for d in days if d in weights]
+        active = [r for r in activity if start <= date.fromisoformat(r["date"]) <= end]
+        steps = [r["steps"] for r in active if r["steps"] is not None]
+        sleep = [
+            r["sleep_minutes"] for r in recovery
+            if start <= date.fromisoformat(r["date"]) <= end and r["sleep_minutes"] is not None
+        ]
+        return {
+            "weight": round(fmean(values), 2) if values else None,
+            "weight_days": len(values),
+            "steps": round(fmean(steps)) if steps else None,
+            "steps_days": len(steps),
+            "sleep": round(fmean(sleep)) if sleep else None,
+            "sleep_days": len(sleep),
+            "workouts": sum(r["workouts"] or 0 for r in active),
+        }
+
+    current, previous = week(current_from), week(previous_from)
+
+    def delta(metric: str) -> float | int | None:
+        if current[metric] is None or previous[metric] is None:
+            return None
+        difference = current[metric] - previous[metric]
+        return round(difference, 2) if metric == "weight" else difference
+
+    return {
+        "current_from": current_from.isoformat(),
+        "current_to": today.isoformat(),
+        "previous_from": previous_from.isoformat(),
+        "previous_to": (current_from - timedelta(days=1)).isoformat(),
+        "weight_avg_kg": current["weight"],
+        "weight_prev_avg_kg": previous["weight"],
+        "weight_delta_kg": delta("weight"),
+        "weight_days": current["weight_days"],
+        "weight_prev_days": previous["weight_days"],
+        "steps_avg": current["steps"],
+        "steps_prev_avg": previous["steps"],
+        "steps_delta": delta("steps"),
+        "steps_days": current["steps_days"],
+        "steps_prev_days": previous["steps_days"],
+        "sleep_avg_minutes": current["sleep"],
+        "sleep_prev_avg_minutes": previous["sleep"],
+        "sleep_delta_minutes": delta("sleep"),
+        "sleep_days": current["sleep_days"],
+        "sleep_prev_days": previous["sleep_days"],
+        "workouts": current["workouts"],
+        "workouts_prev": previous["workouts"],
+    }
+
+
+def _labs_review(db: Session) -> dict[str, int]:
+    total, unverified = db.execute(
+        select(
+            func.count(),
+            func.count().filter(LabDocument.verified.is_(False)),
+        ).where(LabDocument.status == "complete")
+    ).one()
+    pending_results = db.scalar(
+        select(func.count())
+        .select_from(LabResult)
+        .where(
+            LabResult.deleted.is_(False), LabResult.verification_status != "verified"
+        )
+    ) or 0
+    return {
+        "unverified_documents": unverified,
+        "unverified_results": pending_results,
+        "total_documents": total,
+    }
+
+
 def overview(db: Session, tz: ZoneInfo, now: datetime | None = None) -> dict[str, Any]:
     current = _aware(now or datetime.now(timezone.utc))
     today = current.astimezone(tz).date()
@@ -453,7 +572,7 @@ def overview(db: Session, tz: ZoneInfo, now: datetime | None = None) -> dict[str
     measured_days_14 = len([item for item in daily if item.day >= today - timedelta(days=13)])
     measured_days_30 = len([item for item in daily if item.day >= today - timedelta(days=29)])
     state = db.get(SyncState, "withings")
-    pressure_payload = pressure_series(db, tz, "all", current)
+    pressure_payload = pressure_series(db, tz, "all", current, include_correlation=False)
     latest_pressure = pressure_payload["points"][-1] if pressure_payload["points"] else None
     pressure_7d = pressure_payload["stats_7d"]
     pressure_30d = pressure_payload["stats_30d"]
@@ -580,6 +699,9 @@ def overview(db: Session, tz: ZoneInfo, now: datetime | None = None) -> dict[str
         # Narrative content is served from the asynchronous, schema-validated
         # AI result endpoint. Never substitute the legacy rule templates here.
         "insights": [],
+        "circumference": _circumference_summary(db, today),
+        "week_comparison": _week_comparison(db, tz, today, clean_daily),
+        "labs_review": _labs_review(db),
     }
 
 

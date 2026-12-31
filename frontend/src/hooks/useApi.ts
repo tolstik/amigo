@@ -8,25 +8,38 @@ export interface ApiState<T> {
   reload: () => void;
 }
 
-export function useApi<T>(loader: (signal: AbortSignal) => Promise<T>): ApiState<T> {
+export interface UseApiOptions {
+  enabled?: boolean;
+  keepPreviousData?: boolean;
+}
+
+export function useApi<T>(
+  loader: (signal: AbortSignal) => Promise<T>,
+  options: UseApiOptions = {},
+): ApiState<T> {
+  const { enabled = true, keepPreviousData = false } = options;
   const activeLoaderRef = useRef(loader);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<Omit<ApiState<T>, "reload">>({
     data: null,
     error: null,
-    loading: true,
+    loading: enabled,
     refreshing: false,
   });
 
   useEffect(() => {
+    if (!enabled) {
+      setState((previous) => ({ ...previous, loading: false, refreshing: false }));
+      return;
+    }
     const controller = new AbortController();
     const loaderChanged = activeLoaderRef.current !== loader;
     activeLoaderRef.current = loader;
     setState((previous) => ({
-      data: loaderChanged ? null : previous.data,
+      data: loaderChanged && !keepPreviousData ? null : previous.data,
       error: null,
-      loading: loaderChanged || previous.data === null,
-      refreshing: !loaderChanged && previous.data !== null,
+      loading: (loaderChanged && !keepPreviousData) || previous.data === null,
+      refreshing: (!loaderChanged || keepPreviousData) && previous.data !== null,
     }));
     loader(controller.signal)
       .then((data) => setState({ data, error: null, loading: false, refreshing: false }))
@@ -36,7 +49,7 @@ export function useApi<T>(loader: (signal: AbortSignal) => Promise<T>): ApiState
         setState((previous) => ({ ...previous, error: normalized, loading: false, refreshing: false }));
       });
     return () => controller.abort();
-  }, [revision, loader]);
+  }, [revision, loader, enabled, keepPreviousData]);
 
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   return { ...state, reload };

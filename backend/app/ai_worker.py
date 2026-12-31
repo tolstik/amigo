@@ -35,6 +35,7 @@ from .lab_assistant_worker import (
     process_study_job,
 )
 from .labs import enqueue_missing_analyte_guide_jobs
+from .logging_utils import configure_logging
 
 
 logger = logging.getLogger("amigo.ai.worker")
@@ -287,10 +288,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--health", action="store_true", help="check database and AI gateway")
     args = parser.parse_args(argv)
     settings = get_settings()
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging(settings.log_level)
     if args.health:
         raise SystemExit(0 if healthcheck(settings) else 1)
     if not settings.ai_enabled:

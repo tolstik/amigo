@@ -125,6 +125,45 @@ export interface PlateauState {
   reason: string | null;
 }
 
+export interface CircumferenceOverviewSummary {
+  latestWaistCm: number | null;
+  latestHipCm: number | null;
+  measuredOn: string | null;
+  waistChangeSinceFirstCm: number | null;
+  hipChangeSinceFirstCm: number | null;
+  count: number;
+}
+
+export interface WeekComparisonSummary {
+  currentFrom: string | null;
+  currentTo: string | null;
+  previousFrom: string | null;
+  previousTo: string | null;
+  weightAvgKg: number | null;
+  weightPrevAvgKg: number | null;
+  weightDeltaKg: number | null;
+  weightDays: number;
+  weightPrevDays: number;
+  stepsAvg: number | null;
+  stepsPrevAvg: number | null;
+  stepsDelta: number | null;
+  stepsDays: number;
+  stepsPrevDays: number;
+  sleepAvgMinutes: number | null;
+  sleepPrevAvgMinutes: number | null;
+  sleepDeltaMinutes: number | null;
+  sleepDays: number;
+  sleepPrevDays: number;
+  workouts: number;
+  workoutsPrev: number;
+}
+
+export interface LabsReviewSummary {
+  unverifiedDocuments: number;
+  unverifiedResults: number;
+  totalDocuments: number;
+}
+
 export interface Overview {
   generatedAt: string | null;
   plan: PlanSummary;
@@ -133,6 +172,9 @@ export interface Overview {
   weight: WeightSummary;
   pressure: PressureSummary;
   composition: CompositionSummary;
+  circumference?: CircumferenceOverviewSummary | null;
+  weekComparison?: WeekComparisonSummary | null;
+  labsReview?: LabsReviewSummary | null;
   sync: SyncSummary;
   insights: Insight[];
 }

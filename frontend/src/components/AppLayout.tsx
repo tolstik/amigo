@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { AuthSession } from "../api/types";
 import type { OverviewContext } from "../App";
 import { formatDate, formatDateTime, formatKg, relativeTime } from "../lib/format";
+import { LoadingState } from "./AsyncState";
 import { Icon, type IconName } from "./Icon";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
@@ -89,7 +90,8 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
   useEffect(() => { setSheetOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!sheetOpen) return;
-    sheetRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    document.documentElement.classList.add("sheet-open");
+    sheetRef.current?.querySelector<HTMLElement>("button, a")?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSheetOpen(false);
@@ -97,7 +99,10 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
       }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      document.documentElement.classList.remove("sheet-open");
+      document.removeEventListener("keydown", onKey);
+    };
   }, [sheetOpen]);
 
   return (
@@ -153,7 +158,9 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
         </aside>
 
         <main id="main-content" className="content" tabIndex={-1}>
-          <Outlet context={overview} />
+          <Suspense fallback={<LoadingState />}>
+            <Outlet context={overview} />
+          </Suspense>
           <footer className="footer">
             <p>Личный аналитический дневник. Показатели давления приведены только для наблюдения и не являются медицинской оценкой.</p>
             <span>Europe/Moscow</span>
@@ -191,12 +198,15 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
             aria-label="Все разделы"
             onClick={(event) => event.stopPropagation()}
           >
+            <div className="nav-sheet__handle" aria-hidden="true" />
             <div className="nav-sheet__head">
               <strong>Все разделы</strong>
               <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setSheetOpen(false)}><Icon name="close" /></button>
             </div>
-            <GroupedNav className="sheet-nav" onNavigate={() => setSheetOpen(false)} />
-            <NavLink className="sheet-nav__extra" to="/data-quality"><Icon name="shield" /><span>Качество данных</span></NavLink>
+            <div className="nav-sheet__body">
+              <GroupedNav className="sheet-nav" onNavigate={() => setSheetOpen(false)} />
+              <NavLink className="sheet-nav__extra" to="/data-quality" onClick={() => setSheetOpen(false)}><Icon name="shield" /><span>Качество данных</span></NavLink>
+            </div>
           </div>
         </div>
       )}

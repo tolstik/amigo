@@ -26,10 +26,23 @@ export function JournalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [noteQuery, setNoteQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<NoteCategory | "all">("all");
   const todayCheckin = useMemo(
     () => checkins.data?.items.find((item) => item.day === today) ?? null,
     [checkins.data, today],
   );
+  const filteredNotes = useMemo(() => {
+    const items = notes.data ?? [];
+    const wanted = noteQuery.trim().toLocaleLowerCase("ru-RU");
+    return items.filter((item) => {
+      if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
+      if (!wanted) return true;
+      return item.text.toLocaleLowerCase("ru-RU").includes(wanted)
+        || item.day.includes(wanted)
+        || noteCategoryLabels[item.category].toLocaleLowerCase("ru-RU").includes(wanted);
+    });
+  }, [notes.data, noteQuery, categoryFilter]);
 
   function reset() {
     setEditing(null);
@@ -118,19 +131,44 @@ export function JournalPage() {
 
         <section className="panel journal-notes" aria-labelledby="journal-notes-title">
           <div className="panel__head"><div><span className="eyebrow">Отмечаются на графиках веса и давления</span><h2 id="journal-notes-title">Заметки</h2></div></div>
+          {!!notes.data?.length && (
+            <div className="journal-notes__filters">
+              <input
+                type="search"
+                className="journal-search"
+                aria-label="Поиск по заметкам"
+                placeholder="Поиск по тексту или дате"
+                value={noteQuery}
+                onChange={(event) => setNoteQuery(event.target.value)}
+              />
+              <select
+                className="journal-category-select"
+                aria-label="Фильтр по категории"
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value as NoteCategory | "all")}
+              >
+                <option value="all">Все категории ({notes.data.length})</option>
+                {categories.map((value) => (
+                  <option key={value} value={value}>Только: {noteCategoryLabels[value]}</option>
+                ))}
+              </select>
+            </div>
+          )}
           {notes.loading && !notes.data ? <LoadingState compact /> : notes.error && !notes.data ? <ErrorState message={notes.error.message} onRetry={notes.reload} /> : notes.data?.length ? (
-            <ol className="note-list">
-              {notes.data.map((note) => (
-                <li key={note.id} className={editing?.id === note.id ? "is-editing" : undefined}>
-                  <span className={`journal-chip journal-chip--${note.category} is-active`}>{noteCategoryLabels[note.category]}</span>
-                  <div className="note-list__body"><time dateTime={note.day}>{formatDate(note.day)}</time><p>{note.text}</p></div>
-                  <div className="note-list__actions">
-                    <button type="button" className="button button--ghost" onClick={() => startEdit(note)} disabled={busy}>Изменить</button>
-                    <button type="button" className="icon-button" aria-label={`Удалить заметку за ${formatDate(note.day)}`} onClick={() => remove(note)} disabled={busy}><Icon name="trash" /></button>
-                  </div>
-                </li>
-              ))}
-            </ol>
+            filteredNotes.length ? (
+              <ol className="note-list">
+                {filteredNotes.map((note) => (
+                  <li key={note.id} className={editing?.id === note.id ? "is-editing" : undefined}>
+                    <span className={`journal-chip journal-chip--${note.category} is-active`}>{noteCategoryLabels[note.category]}</span>
+                    <div className="note-list__body"><time dateTime={note.day}>{formatDate(note.day)}</time><p>{note.text}</p></div>
+                    <div className="note-list__actions">
+                      <button type="button" className="button button--ghost" onClick={() => startEdit(note)} disabled={busy}>Изменить</button>
+                      <button type="button" className="icon-button" aria-label={`Удалить заметку за ${formatDate(note.day)}`} onClick={() => remove(note)} disabled={busy}><Icon name="trash" /></button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : <EmptyState title="По фильтру ничего не найдено" text="Попробуйте изменить запрос или выбрать все категории." />
           ) : <EmptyState title="Заметок пока нет" text="Добавьте первую — она появится отметкой на графиках." />}
         </section>
       </section>

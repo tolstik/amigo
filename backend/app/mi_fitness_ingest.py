@@ -6,10 +6,11 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from pydantic import ValidationError
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .health_analytics import _CoverageIndex
 from .health_ingest import (
     MAX_BODY_BYTES,
     MAX_SIGNATURE_AGE_SECONDS,
@@ -461,32 +462,52 @@ def _currently_published_record(
     start: datetime,
     end: datetime,
 ) -> MiFitnessRecord | None:
-    coverage = db.scalar(
-        select(MiFitnessCoverage)
-        .where(
+    return _currently_published_records(
+        db, source, record_type, {external_record_id: (start, end)}
+    ).get(external_record_id)
+
+
+def _currently_published_records(
+    db: Session,
+    source: MiFitnessSource,
+    record_type: str,
+    intervals: dict[str, tuple[datetime, datetime]],
+) -> dict[str, MiFitnessRecord]:
+    if not intervals:
+        return {}
+    min_start = min(start for start, _ in intervals.values())
+    max_end = max(end for _, end in intervals.values())
+    index = _CoverageIndex(db.scalars(
+        select(MiFitnessCoverage).where(
             MiFitnessCoverage.device_id == source.device_id,
             MiFitnessCoverage.account_fingerprint == source.account_fingerprint,
             MiFitnessCoverage.record_type == record_type,
-            MiFitnessCoverage.range_end > start,
-            MiFitnessCoverage.range_start < end,
+            MiFitnessCoverage.range_end > min_start,
+            MiFitnessCoverage.range_start < max_end,
         )
-        .order_by(
-            MiFitnessCoverage.range_end.desc(),
-            MiFitnessCoverage.finalised_at.desc(),
-            MiFitnessCoverage.id.desc(),
-        )
-        .limit(1)
-    )
-    if coverage is None:
-        return None
-    return db.scalar(
-        select(MiFitnessRecord).where(
+    ))
+    keys = []
+    for external_id, (start, end) in intervals.items():
+        winner = index.winner(start, end, inclusive_end=False)
+        if winner is not None:
+            keys.append((winner.snapshot_id, external_id))
+
+    # Match exact pairs, never a cross product of snapshots and record IDs.
+    # SQLite's legacy parameter limit leaves room for 498 pairs + three filters.
+    chunk_size = 498 if db.get_bind().dialect.name == "sqlite" else 500
+    published = {}
+    for offset in range(0, len(keys), chunk_size):
+        query = select(MiFitnessRecord).where(
             MiFitnessRecord.device_id == source.device_id,
-            MiFitnessRecord.snapshot_id == coverage.snapshot_id,
+            MiFitnessRecord.account_fingerprint == source.account_fingerprint,
             MiFitnessRecord.record_type == record_type,
-            MiFitnessRecord.external_record_id == external_record_id,
+            tuple_(MiFitnessRecord.snapshot_id, MiFitnessRecord.external_record_id).in_(
+                keys[offset : offset + chunk_size]
+            ),
         )
-    )
+        for row in db.scalars(query):
+            published[row.external_record_id] = row
+    return published
 
 
 def ingest_signed_mi_fitness_batch(
@@ -566,6 +587,13 @@ def ingest_signed_mi_fitness_batch(
     db.add(batch)
     db.flush()
     changed = 0
+    published = _currently_published_records(
+        db, source, payload.record_type,
+        {
+            row.record_id: (row.start_time, row.end_time or row.start_time)
+            for row in payload.records if row.start_time is not None
+        },
+    )
     for incoming in payload.records:
         assert incoming.start_time is not None
         record_end = incoming.end_time or incoming.start_time
@@ -592,15 +620,7 @@ def ingest_signed_mi_fitness_batch(
             subtype,
             metrics,
         )
-        published = _currently_published_record(
-            db,
-            source,
-            payload.record_type,
-            incoming.record_id,
-            incoming.start_time,
-            record_end,
-        )
-        if _record_signature(published) != candidate_signature:
+        if _record_signature(published.get(incoming.record_id)) != candidate_signature:
             changed += 1
         db.add(
             MiFitnessRecord(

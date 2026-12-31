@@ -32,6 +32,7 @@ from .lab_contracts import (
     GatewayLabResponse,
     validate_chat_answer,
 )
+from .logging_utils import configure_logging
 
 
 logger = logging.getLogger("amigo.ai.smoke")
@@ -264,7 +265,7 @@ def run_smoke() -> GatewayAnalyzeResponse:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    configure_logging("INFO")
     result = run_smoke()
     logger.info(
         "AI gateway smokes passed analysis/laboratory/analyte-guide/assistant model=%s prompt_version=%s",

@@ -6,6 +6,11 @@ from sqlalchemy import text
 from . import __version__
 from .db import SessionLocal
 from .health_api import ingest_router
+from .config import get_settings
+from .logging_utils import configure_logging
+
+
+configure_logging(get_settings().log_level)
 
 
 app = FastAPI(

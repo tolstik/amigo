@@ -23,11 +23,12 @@ export function ProgressPage() {
   const loadSeries = useCallback((signal: AbortSignal) => api.weight("program", signal), []);
   const series = useApi(loadSeries);
   const [historyPeriod, setHistoryPeriod] = useChartPeriod("all");
-  const loadHistory = useCallback((signal: AbortSignal) => api.weight(historyPeriod, signal), [historyPeriod]);
-  const history = useApi(loadHistory);
   // All raw history establishes the preceding candle before the 90-day display trim.
   const loadRaw = useCallback((signal: AbortSignal) => api.weight("all", signal), []);
   const raw = useApi(loadRaw);
+  const loadScopedHistory = useCallback((signal: AbortSignal) => api.weight(historyPeriod, signal), [historyPeriod]);
+  const scopedHistory = useApi(loadScopedHistory, { enabled: historyPeriod !== "all" });
+  const history = historyPeriod === "all" ? raw : scopedHistory;
   const loadProfile = useCallback((signal: AbortSignal) => api.profile(signal), []);
   const profile = useApi(loadProfile);
   const loadMilestones = useCallback((signal: AbortSignal) => api.milestones(signal), []);

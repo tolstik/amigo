@@ -24,6 +24,56 @@ describe("API normalization", () => {
     expect(result.plan.plannedTodayKg).toBe(126.5);
     expect(result.sync.status).toBe("ok");
     expect(result.insights[0].text).toBe("Продолжайте измерения");
+    expect(result.circumference).toBeNull();
+    expect(result.weekComparison).toBeNull();
+    expect(result.labsReview).toBeNull();
+  });
+
+  it("normalizes additive circumference, week_comparison and labs_review overview blocks", () => {
+    const result = normalizeOverview({
+      generated_at: "2026-12-31T12:00:00Z",
+      plan: { start_date: "2026-08-15", start_weight_kg: 127.03, target_weight_kg: 76.5 },
+      weight: { latest_kg: 110.2, latest_at: "2026-12-28T05:00:00Z" },
+      circumference: {
+        latest_waist_cm: 96.5,
+        latest_hip_cm: 108.0,
+        measured_on: "2026-12-21",
+        waist_change_since_first_cm: -4.5,
+        hip_change_since_first_cm: -2.0,
+        count: 17,
+      },
+      week_comparison: {
+        current_from: "2026-12-25",
+        current_to: "2026-12-31",
+        previous_from: "2026-12-18",
+        previous_to: "2026-12-24",
+        weight_avg_kg: 110.2,
+        weight_prev_avg_kg: 111.1,
+        weight_delta_kg: -0.9,
+        weight_days: 4,
+        weight_prev_days: 5,
+        steps_avg: 8120,
+        steps_prev_avg: 7450,
+        steps_delta: 670,
+        steps_days: 6,
+        steps_prev_days: 7,
+        sleep_avg_minutes: 440,
+        sleep_prev_avg_minutes: 420,
+        sleep_delta_minutes: 20,
+        sleep_days: 5,
+        sleep_prev_days: 6,
+        workouts: 3,
+        workouts_prev: 2,
+      },
+      labs_review: {
+        unverified_documents: 35,
+        unverified_results: 538,
+        total_documents: 35,
+      },
+    });
+    expect(result.circumference).toMatchObject({ latestWaistCm: 96.5, waistChangeSinceFirstCm: -4.5, count: 17 });
+    expect(result.weekComparison).toMatchObject({ weightDeltaKg: -0.9, stepsAvg: 8120, sleepDeltaMinutes: 20, workouts: 3 });
+    expect(result.labsReview).toEqual({ unverifiedDocuments: 35, unverifiedResults: 538, totalDocuments: 35 });
   });
 
   it("does not hide an explicitly delayed sync after initial import", () => {

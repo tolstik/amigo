@@ -462,26 +462,28 @@
 
 ## Latest production checkpoint
 
+<!-- BEGIN AMIGO PRODUCTION CHECKPOINT -->
 - Status: **deployed and verified**
 - Production URL: `https://amigo.tolstik.ru/amigo/`
-- Verified at: `2026-11-07T12:29:06Z` (`2026-11-07 15:29:06 MSK`)
-- Git SHA: `2bae8e605923fbc4d45ab40cb689ad005257b5d4`
-- Latest rollback snapshot: `/srv/amigo-rollbacks/20261107T122233Z`
+- Verified at: `2026-12-31T17:03:49Z` (`2026-12-31 20:03:49 MSK`)
+- Git SHA: `31825e2b3660d21815f95740147c85e21edc0b9a`
+- Latest rollback snapshot: `/srv/amigo-rollbacks/20261231T165736Z`
 - Installed config SHA-256: Compose `2acbad26092ccd970c685aaad3c2a3729c3ee7c6d23ce751ff81929ce4ab1f77`; nginx locations `df51fc70ee220d98e718fd9405ece1457fe2b137f2b6a17ba36f9a703bceb25e`; nginx rate limit `4c873375261f5f33b8fa55374ebb24ddde16118ecd1e46e974ce389e128080fd`.
 - Pinned Codex: `0.148.0` (`sha256:ac2cfed85fb647d61e0150b8548102b330e4799d9d81ad5d354de701edf6b074`).
 - Release access SHA-256: wrapper `721eabf3e79806d3b4ffecaaba7d2105632016ba1e4c90ae99f41af361818527`; sudoers policy `c02cd113d07deac89aaac689777fcdb89deafb3f011135a17d04428d25dee8ea`.
 - Verification: all seven Compose services healthy; application services use the release image; PostgreSQL ready; the current worker completed a successful post-start Withings incremental job; web and ingest are bound only to `127.0.0.1:18181` and `127.0.0.1:18182`; progress deviation/BMI/history/candles and overview month boundaries/3D scene and authenticated private body texture/model assets, per-metric recovery dates and weekly sleep evidence, retired task routes returning 404, overview plan/actual progress, finalized Xiaomi swimming API, removed laboratory comparison returning 404, database-owned originals, repaired laboratory dates, deterministic analyte guides, AI availability and published evidence contracts (live generation is not a release gate), signed Android updater/APK, laboratory and study queues, assistant/queue SSE, authentication, exact Origin/CSRF, authenticated API/CSV/upload checks, root-only laboratory storage, parser/gateway isolation and unpublished ports, container secret boundaries, pinned Codex hash, fixed `gpt-5.6-sol`/`amigo-health-v5` gateway health, root-owned least-privilege release access, signed-ingest rejection, origin proxy, HTTPS login shell, hidden health routes, immutable frontend assets, cron isolation, previous-release auth-floor recovery assets, and the explicit legacy disaster-fallback guard passed.
 - Installed image references and IDs:
 
-- `web`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `worker`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `ingest`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `ai-worker`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `ai-gateway`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `lab-parser`: `amigo:2bae8e605923fbc4d45ab40cb689ad005257b5d4` (`sha256:682630069b95284490e3bd5a4d13380423750270aec2ebf32172d66e8628bbbe`)
-- `db`: `postgres:17-alpine` (`sha256:aac5ed9e090c8b3e134bf1dcf3f9fe0787a29cecdf7867de8b53b5d8abc3eef2`)
-- Previous-release recovery command: `sudo /srv/amigo/deploy/restore-previous-release.sh /srv/amigo-rollbacks/20261107T122233Z`
-- Legacy disaster fallback command: `sudo /srv/amigo/deploy/rollback.sh --to-legacy /srv/amigo-rollbacks/20261107T122233Z`
+- `web`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `worker`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `ingest`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `ai-worker`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `ai-gateway`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `lab-parser`: `amigo:31825e2b3660d21815f95740147c85e21edc0b9a` (`sha256:2127dcf1b38e2bf43cb9356b8cc7ecbede96011d3c01bc4300b6fb485963e1e8`)
+- `db`: `postgres:17-alpine` (`sha256:14ade0acda6af2a51c3d6710bc2b8a16f12e58eb147907ec754ae7c332cb8178`)
+- Previous-release recovery command: `sudo /srv/amigo/deploy/restore-previous-release.sh /srv/amigo-rollbacks/20261231T165736Z`
+- Legacy disaster fallback command: `sudo /srv/amigo/deploy/rollback.sh --to-legacy /srv/amigo-rollbacks/20261231T165736Z`
+<!-- END AMIGO PRODUCTION CHECKPOINT -->
 
 ## Candle autoscaling release
 

@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { AuthSession } from "../api/types";
 import type { OverviewContext } from "../App";
@@ -77,9 +78,18 @@ function GroupedNav({ className, onNavigate }: { className: string; onNavigate?:
   );
 }
 
+function readViewportHeight(): number {
+  if (typeof window === "undefined") return 640;
+  const inner = window.innerHeight || 0;
+  const visual = window.visualViewport?.height ?? 0;
+  if (inner > 0 && visual > 0) return Math.min(inner, visual);
+  return inner || visual || 640;
+}
+
 export function AppLayout({ overview, session }: { overview: OverviewContext; session: AuthSession; onLogout: () => void }) {
   const location = useLocation();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState<number>(readViewportHeight);
   const sheetRef = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const sync = overview.data?.sync;
@@ -90,20 +100,29 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
   useEffect(() => { setSheetOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!sheetOpen) return;
-    document.documentElement.classList.add("sheet-open");
-    sheetRef.current?.querySelector<HTMLElement>("button, a")?.focus();
+    const syncHeight = () => setViewportHeight(readViewportHeight());
+    syncHeight();
+    sheetRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSheetOpen(false);
         moreButton.current?.focus();
       }
     };
+    window.addEventListener("resize", syncHeight);
+    window.addEventListener("orientationchange", syncHeight);
+    window.visualViewport?.addEventListener("resize", syncHeight);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.documentElement.classList.remove("sheet-open");
+      window.removeEventListener("resize", syncHeight);
+      window.removeEventListener("orientationchange", syncHeight);
+      window.visualViewport?.removeEventListener("resize", syncHeight);
       document.removeEventListener("keydown", onKey);
     };
   }, [sheetOpen]);
+
+  const sheetMaxHeight = Math.max(240, Math.floor(viewportHeight * 0.85));
+  const sheetBodyMaxHeight = Math.max(160, sheetMaxHeight - 68);
 
   return (
     <div className="app-shell">
@@ -187,8 +206,13 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
           <span>Ещё</span>
         </button>
       </nav>
-      {sheetOpen && (
-        <div className="nav-sheet-backdrop" onClick={() => setSheetOpen(false)}>
+      {sheetOpen && typeof document !== "undefined" && createPortal(
+        <div
+          className="nav-sheet-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setSheetOpen(false);
+          }}
+        >
           <div
             id="nav-sheet"
             ref={sheetRef}
@@ -196,19 +220,21 @@ export function AppLayout({ overview, session }: { overview: OverviewContext; se
             role="dialog"
             aria-modal="true"
             aria-label="Все разделы"
-            onClick={(event) => event.stopPropagation()}
+            tabIndex={-1}
+            style={{ maxHeight: `${sheetMaxHeight}px` }}
           >
             <div className="nav-sheet__handle" aria-hidden="true" />
             <div className="nav-sheet__head">
               <strong>Все разделы</strong>
               <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setSheetOpen(false)}><Icon name="close" /></button>
             </div>
-            <div className="nav-sheet__body">
+            <div className="nav-sheet__body" style={{ maxHeight: `${sheetBodyMaxHeight}px` }}>
               <GroupedNav className="sheet-nav" onNavigate={() => setSheetOpen(false)} />
               <NavLink className="sheet-nav__extra" to="/data-quality" onClick={() => setSheetOpen(false)}><Icon name="shield" /><span>Качество данных</span></NavLink>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

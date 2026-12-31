@@ -86,11 +86,7 @@ const overview: OverviewContext = {
 };
 
 describe("AppLayout mobile navigation sheet", () => {
-  afterEach(() => {
-    document.documentElement.classList.remove("sheet-open");
-  });
-
-  it("locks background scroll while open, renders scrollable body and closes on extra link click", async () => {
+  it("portals the sheet to document.body with explicit pixel bounds and closes on extra link or backdrop click", async () => {
     const user = userEvent.setup();
     render(
       <ThemeProvider>
@@ -106,19 +102,26 @@ describe("AppLayout mobile navigation sheet", () => {
     );
 
     const moreButton = screen.getByRole("button", { name: "Ещё" });
-    expect(document.documentElement.classList.contains("sheet-open")).toBe(false);
-
     await user.click(moreButton);
     const dialog = screen.getByRole("dialog", { name: "Все разделы" });
     expect(dialog).toBeInTheDocument();
-    expect(dialog.querySelector(".nav-sheet__body")).not.toBeNull();
-    expect(document.documentElement.classList.contains("sheet-open")).toBe(true);
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+    expect(dialog.style.maxHeight).toMatch(/^\d+px$/);
+    const body = dialog.querySelector<HTMLElement>(".nav-sheet__body");
+    expect(body).not.toBeNull();
+    expect(body!.style.maxHeight).toMatch(/^\d+px$/);
+    expect(document.documentElement.classList.contains("sheet-open")).toBe(false);
 
-    // Clicking «Качество данных» even when already on /data-quality closes the sheet and unlocks scroll.
+    // Clicking «Качество данных» even when already on /data-quality closes the sheet.
     const qualityLink = dialog.querySelector<HTMLAnchorElement>(".sheet-nav__extra");
     expect(qualityLink).not.toBeNull();
     await user.click(qualityLink!);
     expect(screen.queryByRole("dialog", { name: "Все разделы" })).toBeNull();
-    expect(document.documentElement.classList.contains("sheet-open")).toBe(false);
+
+    // Reopening and clicking backdrop closes the sheet.
+    await user.click(moreButton);
+    const reopened = screen.getByRole("dialog", { name: "Все разделы" });
+    await user.click(reopened.parentElement!);
+    expect(screen.queryByRole("dialog", { name: "Все разделы" })).toBeNull();
   });
 });
